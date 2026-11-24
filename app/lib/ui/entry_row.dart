@@ -13,6 +13,7 @@ import 'text_measure.dart';
 import 'theme.dart';
 import 'tool_registry.dart';
 import 'usage_format.dart';
+import 'workflow_screen.dart';
 
 const _mono = TextStyle(fontFamily: monoFamily, fontSize: 11, height: 1.3);
 TextStyle _monoDim(ArgusTokens t) => _mono.copyWith(color: t.textDim);
@@ -34,8 +35,20 @@ String _clockTime(String? ts) {
 
 /// Returns null when [e] has nothing deeper to show.
 VoidCallback? drillFor(BuildContext context, Entry e, ToolDetailRef ref) {
+  final wf = e.workflow;
+  if (e.kind == EntryKind.workflow &&
+      wf != null &&
+      wf.runId.isNotEmpty &&
+      !wf.remote) {
+    return () => Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => WorkflowScreen(parentRef: ref, runId: wf.runId),
+      ),
+    );
+  }
   if (e.kind == EntryKind.tool ||
       e.kind == EntryKind.skill ||
+      e.kind == EntryKind.workflow ||
       isAgentRefTool(e.toolName)) {
     return () => Navigator.of(context).push(
       MaterialPageRoute(
@@ -120,6 +133,7 @@ class EntryRow extends StatelessWidget {
         );
       case EntryKind.tool:
       case EntryKind.skill:
+      case EntryKind.workflow:
       case EntryKind.subagent:
         return ItemRow(
           item: e,

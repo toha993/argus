@@ -96,6 +96,16 @@ class ItemRow extends StatelessWidget {
           labelColor: context.tokens.accent,
           preview: sub?.desc,
         );
+      case EntryKind.workflow:
+        final wf = item.workflow;
+        return _row(
+          context,
+          leading: Icon(Icons.account_tree_outlined,
+              size: 14, color: context.tokens.accent),
+          label: 'Workflow ${wf?.name ?? ''}'.trim(),
+          labelColor: context.tokens.accent,
+          preview: wf?.status,
+        );
       default:
         return const SizedBox.shrink();
     }
