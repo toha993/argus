@@ -241,6 +241,47 @@ void main() {
     expect([chip.top - text.bottom, box.bottom - chip.bottom], [left, left]);
   });
 
+  group('model chip', () {
+    final summary = {'model_name': 'Opus 5.5', 'effort': 'high'};
+
+    testWidgets('a tap starts /model in an empty input', (t) async {
+      await _pump(t, _s(summary: summary), _Recording());
+      await t.tap(find.byKey(const Key('model-chip')));
+      await t.pump();
+      expect(_field(t), '/model ');
+    });
+
+    testWidgets('a tap keeps a draft', (t) async {
+      await _pump(t, _s(summary: summary), _Recording());
+      await t.enterText(find.byType(TextField), 'fix the bug');
+      await t.tap(find.byKey(const Key('model-chip')));
+      await t.pump();
+      expect(_field(t), 'fix the bug');
+    });
+
+    testWidgets('it is not a button for another agent', (t) async {
+      await _pump(t, _s(agent: 'codex', summary: summary), _Recording());
+      expect(
+          find.ancestor(
+              of: find.byKey(const Key('model-chip')),
+              matching: find.byType(InkWell)),
+          findsNothing);
+      await t.tap(find.byKey(const Key('model-chip')));
+      await t.pump();
+      expect(_field(t), isEmpty);
+    });
+
+    testWidgets('it is not a button while the session cannot take a prompt',
+        (t) async {
+      await _pump(t, _s(status: 'working', canPrompt: false, summary: summary),
+          _Recording());
+      await t.tap(find.byKey(const Key('model-chip')));
+      await t.pump();
+      expect(_field(t), isEmpty);
+      await t.pumpWidget(const SizedBox()); // stop the timer
+    });
+  });
+
   testWidgets('a sent prompt reports onSent', (t) async {
     var sent = 0;
     await _pump(t, _s(), _Recording(), onSent: () => sent++);

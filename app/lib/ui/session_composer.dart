@@ -273,6 +273,22 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     }
   }
 
+  // Claude Code switches model with "/model <name>": the chip starts that
+  // command for the user to finish and send. An unsent draft is left alone.
+  bool get _canSwitchModel =>
+      widget.session.agent == 'claude' && widget.session.canPrompt;
+
+  void _startModelCommand() {
+    if (_text.text.isEmpty) {
+      _text.value = const TextEditingValue(
+        text: '/model ',
+        selection: TextSelection.collapsed(offset: 7),
+      );
+      _onChanged(_text.text);
+    }
+    _focus.requestFocus();
+  }
+
   void _onChanged(String v) {
     ref.read(promptDraftsProvider.notifier).set(_sid, v);
     setState(() {});
@@ -677,7 +693,8 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
       builder: (context, c) {
         final n = _chipFitCount(context, parts, c.maxWidth);
         if (n == 0) return const SizedBox.shrink();
-        return Container(
+        final radius = BorderRadius.circular(t.radius);
+        final chip = Container(
           key: const Key('model-chip'),
           padding: const EdgeInsets.symmetric(
             horizontal: _chipPad,
@@ -685,13 +702,23 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
           ),
           decoration: BoxDecoration(
             border: Border.all(color: t.line),
-            borderRadius: BorderRadius.circular(t.radius),
+            borderRadius: radius,
           ),
           child: Text.rich(
             modelLine(parts, n, t),
             maxLines: 1,
             softWrap: false,
             style: style,
+          ),
+        );
+        if (!_canSwitchModel) return chip;
+        return Tooltip(
+          message: 'Switch model',
+          triggerMode: TooltipTriggerMode.longPress,
+          child: InkWell(
+            borderRadius: radius,
+            onTap: _startModelCommand,
+            child: chip,
           ),
         );
       },
