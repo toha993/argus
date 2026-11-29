@@ -99,10 +99,6 @@ List<(String, Color)> modelParts(Summary? s, ArgusTokens t) {
   return parts;
 }
 
-/// The first [n] of [parts].
-TextSpan modelLine(List<(String, Color)> parts, int n, ArgusTokens t) =>
-    metaSpan(parts.take(n), t);
-
 /// The space around the composer's box, and around the resume bar that takes
 /// its place in a history transcript.
 const dockPadding = EdgeInsets.fromLTRB(10, 6, 10, 10);
@@ -113,6 +109,7 @@ const _slot = 48.0;
 const _toolbarEdge = 6.0;
 const _chipPad = 8.0;
 const _chipPadV = 2.0;
+const _pillGap = 4.0;
 const _maxQueued = 3;
 
 final _whitespace = RegExp(r'\s+');
@@ -668,58 +665,80 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
         listEquals(fit.parts, parts)) {
       return fit.n;
     }
-    final t = context.tokens;
-    var n = parts.length;
-    while (n > 0 &&
-        measureText(context, modelLine(parts, n, t), _chipStyle).width +
+    // Each part is a pill of its own: its text, padding, border, and a gap.
+    double need(int k) =>
+        parts
+            .take(k)
+            .map((p) =>
+                measureText(context, TextSpan(text: p.$1), _chipStyle).width +
                 2 * _chipPad +
-                2 >
-            maxWidth) {
+                2)
+            .fold(0.0, (a, b) => a + b) +
+        math.max(0, k - 1) * _pillGap;
+    var n = parts.length;
+    while (n > 0 && need(n) > maxWidth) {
       n--;
     }
     _chipFit = (parts: parts, width: maxWidth, scaler: scaler, n: n);
     return n;
   }
 
-  /// Model, effort, usage, and cost; as the TUI's bottom rule does, it drops
-  /// cost, usage, effort, then the model, to fit without truncating.
+  /// Model, effort, usage, and cost, each in a pill of its own; as the TUI's
+  /// bottom rule does, it drops cost, usage, effort, then the model, to fit
+  /// without truncating. Only the model pill is a button.
   Widget _modelChip(Session s) {
     final t = context.tokens;
     final parts = modelParts(s.summary, t);
+    final hasModel = (s.summary?.modelName ?? '').isNotEmpty;
     // Measured and drawn with the same style, so a part drops only when it
     // does not fit.
     final style = _chipStyle;
+    final radius = BorderRadius.circular(t.radius);
+    Widget pill(int i) {
+      final (text, color) = parts[i];
+      final isModel = i == 0 && hasModel;
+      final box = Container(
+        key: isModel ? const Key('model-pill') : null,
+        padding: const EdgeInsets.symmetric(
+          horizontal: _chipPad,
+          vertical: _chipPadV,
+        ),
+        decoration: BoxDecoration(
+          border: Border.all(color: t.line),
+          borderRadius: radius,
+        ),
+        child: Text(
+          text,
+          maxLines: 1,
+          softWrap: false,
+          style: style.copyWith(color: color),
+        ),
+      );
+      if (!isModel || !_canSwitchModel) return box;
+      return Tooltip(
+        message: 'Switch model',
+        triggerMode: TooltipTriggerMode.longPress,
+        child: InkWell(
+          borderRadius: radius,
+          onTap: _startModelCommand,
+          child: box,
+        ),
+      );
+    }
+
     return LayoutBuilder(
       builder: (context, c) {
         final n = _chipFitCount(context, parts, c.maxWidth);
         if (n == 0) return const SizedBox.shrink();
-        final radius = BorderRadius.circular(t.radius);
-        final chip = Container(
+        return Row(
           key: const Key('model-chip'),
-          padding: const EdgeInsets.symmetric(
-            horizontal: _chipPad,
-            vertical: _chipPadV,
-          ),
-          decoration: BoxDecoration(
-            border: Border.all(color: t.line),
-            borderRadius: radius,
-          ),
-          child: Text.rich(
-            modelLine(parts, n, t),
-            maxLines: 1,
-            softWrap: false,
-            style: style,
-          ),
-        );
-        if (!_canSwitchModel) return chip;
-        return Tooltip(
-          message: 'Switch model',
-          triggerMode: TooltipTriggerMode.longPress,
-          child: InkWell(
-            borderRadius: radius,
-            onTap: _startModelCommand,
-            child: chip,
-          ),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < n; i++) ...[
+              if (i > 0) const SizedBox(width: _pillGap),
+              pill(i),
+            ],
+          ],
         );
       },
     );

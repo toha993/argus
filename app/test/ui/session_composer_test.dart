@@ -175,7 +175,7 @@ void main() {
         'Question');
     String line(Summary? s) {
       final parts = modelParts(s, ArgusTokens.fallback);
-      return modelLine(parts, parts.length, ArgusTokens.fallback).toPlainText();
+      return parts.map((p) => p.$1).join(' · ');
     }
 
     expect(line(const Summary(modelName: 'Opus 5.5', effort: 'high')),
@@ -246,7 +246,7 @@ void main() {
 
     testWidgets('a tap starts /model in an empty input', (t) async {
       await _pump(t, _s(summary: summary), _Recording());
-      await t.tap(find.byKey(const Key('model-chip')));
+      await t.tap(find.byKey(const Key('model-pill')));
       await t.pump();
       expect(_field(t), '/model ');
     });
@@ -254,7 +254,7 @@ void main() {
     testWidgets('a tap keeps a draft', (t) async {
       await _pump(t, _s(summary: summary), _Recording());
       await t.enterText(find.byType(TextField), 'fix the bug');
-      await t.tap(find.byKey(const Key('model-chip')));
+      await t.tap(find.byKey(const Key('model-pill')));
       await t.pump();
       expect(_field(t), 'fix the bug');
     });
@@ -263,10 +263,10 @@ void main() {
       await _pump(t, _s(agent: 'codex', summary: summary), _Recording());
       expect(
           find.ancestor(
-              of: find.byKey(const Key('model-chip')),
+              of: find.byKey(const Key('model-pill')),
               matching: find.byType(InkWell)),
           findsNothing);
-      await t.tap(find.byKey(const Key('model-chip')));
+      await t.tap(find.byKey(const Key('model-pill')));
       await t.pump();
       expect(_field(t), isEmpty);
     });
@@ -275,7 +275,7 @@ void main() {
         (t) async {
       await _pump(t, _s(status: 'working', canPrompt: false, summary: summary),
           _Recording());
-      await t.tap(find.byKey(const Key('model-chip')));
+      await t.tap(find.byKey(const Key('model-pill')));
       await t.pump();
       expect(_field(t), isEmpty);
       await t.pumpWidget(const SizedBox()); // stop the timer
@@ -420,14 +420,43 @@ void main() {
     expect(find.byType(TextField), findsNothing);
   });
 
-  testWidgets('model line shows model and effort', (t) async {
+  testWidgets('the model and effort are each in a pill of their own',
+      (t) async {
     await _pump(
         t,
         _s(summary: {'model_name': 'Opus 5.5', 'effort': 'high'}),
         _Recording());
     await t.enterText(find.byType(TextField), 'hi');
     await t.pump();
-    expect(find.text('Opus 5.5 · high'), findsOneWidget);
+    expect(find.text('Opus 5.5'), findsOneWidget);
+    expect(find.text('high'), findsOneWidget);
+    expect(find.text('Opus 5.5 · high'), findsNothing);
+  });
+
+  testWidgets('only the model pill is a button', (t) async {
+    await _pump(
+        t,
+        _s(summary: {
+          'model_name': 'Opus 5.5',
+          'effort': 'high',
+          'has_context': true,
+          'context_pct': 42,
+          'tokens': 84000,
+          'has_cost': true,
+          'cost_usd': 1.234,
+        }),
+        _Recording());
+    final buttons = find.descendant(
+        of: find.byKey(const Key('model-chip')), matching: find.byType(InkWell));
+    expect(buttons, findsOneWidget);
+    expect(
+        find.descendant(
+            of: buttons, matching: find.byKey(const Key('model-pill'))),
+        findsOneWidget);
+    // Tapping another pill does nothing.
+    await t.tap(find.text('high'));
+    await t.pump();
+    expect(_field(t), isEmpty);
   });
 
   Map<String, dynamic> question(String text) => {
@@ -677,32 +706,38 @@ void main() {
       'has_cost': true,
       'cost_usd': 1.234,
     });
-    const steps = [
-      'Opus 5.5 · high · 84.0k · \$1.23',
-      'Opus 5.5 · high · 84.0k',
-      'Opus 5.5 · high',
-      'Opus 5.5',
-      null,
-    ];
+    // The pills shown, in the order they drop: cost, usage, effort, model.
+    const all = ['Opus 5.5', 'high', '84.0k', '\$1.23'];
+    int shown() {
+      var n = 0;
+      for (final text in all) {
+        if (find.text(text).evaluate().isEmpty) break;
+        n++;
+      }
+      return n;
+    }
+
     final seen = <int>[];
     for (var w = 800.0; w >= 200; w -= 4) {
       t.view.physicalSize = Size(w, 800);
       await _pump(t, s, _Recording());
       await t.enterText(find.byType(TextField), 'hi');
       await t.pump();
-      final i = steps.indexWhere((st) => st == null
-          ? find.textContaining('Opus').evaluate().isEmpty
-          : find.text(st).evaluate().isNotEmpty);
-      expect(i, isNot(-1), reason: 'width $w');
-      if (steps[i] != null) {
-        final p = t.renderObject<RenderParagraph>(find.text(steps[i]!));
+      final n = shown();
+      // A part shows only with every part before it.
+      for (var i = n; i < all.length; i++) {
+        expect(find.text(all[i]), findsNothing, reason: 'width $w');
+      }
+      for (var i = 0; i < n; i++) {
+        final p = t.renderObject<RenderParagraph>(find.text(all[i]));
         expect(p.didExceedMaxLines, isFalse, reason: 'width $w');
       }
       expect(t.takeException(), isNull, reason: 'width $w');
-      if (seen.isEmpty || seen.last != i) seen.add(i);
+      if (seen.isEmpty || seen.last != n) seen.add(n);
     }
-    expect(seen.first, 0);
-    expect(seen, [for (var i = 0; i < seen.length; i++) i]);
+    expect(seen.first, all.length);
+    // The count only goes down, one part at a time.
+    expect(seen, [for (var i = all.length; i >= seen.last; i--) i]);
     expect(seen.length, greaterThanOrEqualTo(4));
   });
 
@@ -943,7 +978,8 @@ void main() {
     ) async {
       await _pump(t, _s(summary: summary), _Recording());
       expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
-      expect(find.text('Opus 5.5 · high'), findsOneWidget);
+      expect(find.text('Opus 5.5'), findsOneWidget);
+      expect(find.text('high'), findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
     });
 
@@ -1014,17 +1050,19 @@ void main() {
       'cost_usd': 1.234,
     });
     final parts = modelParts(s.summary, ArgusTokens.fallback);
-    // The style the chip draws with: the theme default merged with its own.
+    // The style the pills draw with: the theme default merged with their own.
     TextStyle? drawn;
+    // A pill's text, its padding and border, and the gap before it.
     double width(int n) {
-      final p = TextPainter(
-        text: TextSpan(
-            style: drawn,
-            children: [modelLine(parts, n, ArgusTokens.fallback)]),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      final w = p.width;
-      p.dispose();
+      var w = 0.0;
+      for (var i = 0; i < n; i++) {
+        final p = TextPainter(
+          text: TextSpan(text: parts[i].$1, style: drawn),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        w += p.width + 2 * 8 + 2 + (i > 0 ? 4 : 0);
+        p.dispose();
+      }
       return w;
     }
 
@@ -1036,22 +1074,19 @@ void main() {
       await t.pump(const Duration(milliseconds: 200));
       final room = t.getSize(find.byKey(const Key('model-chip-slot'))).width;
       var shown = 0;
-      for (var n = parts.length; n > 0; n--) {
-        final text = modelLine(parts, n, ArgusTokens.fallback).toPlainText();
-        if (find.text(text).evaluate().isNotEmpty) {
-          shown = n;
-          break;
-        }
+      while (shown < parts.length &&
+          find.text(parts[shown].$1).evaluate().isNotEmpty) {
+        shown++;
       }
-      final chipText = find.descendant(
+      final pillText = find.descendant(
           of: find.byKey(const Key('model-chip')), matching: find.byType(Text));
-      if (chipText.evaluate().isNotEmpty) {
-        drawn = DefaultTextStyle.of(t.element(chipText))
+      if (pillText.evaluate().isNotEmpty) {
+        drawn = DefaultTextStyle.of(t.element(pillText.first))
             .style
-            .merge(t.widget<Text>(chipText).style);
+            .merge(t.widget<Text>(pillText.first).style);
       }
       if (shown < parts.length && drawn != null) {
-        expect(width(shown + 1) + 2 * 8 + 2, greaterThan(room),
+        expect(width(shown + 1), greaterThan(room),
             reason: 'width $w dropped a part that fits');
       }
     }
