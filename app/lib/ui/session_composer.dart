@@ -74,14 +74,26 @@ String? composerStatus(Session s, DateTime now) {
   }
 }
 
+/// What a pill of the model chip shows.
+enum ChipKind { model, effort, usage, cost }
+
+/// The prompt a tap on a pill starts, for the pills that start one. The usage
+/// pill has none: Claude Code's `/context` opens a panel in its terminal,
+/// which the app cannot show.
+const _chipCommands = {
+  ChipKind.model: '/model ',
+  ChipKind.effort: '/effort ',
+  ChipKind.cost: '/usage',
+};
+
 /// The model chip's parts: model, effort, usage, cost, each left out when
 /// unknown.
-List<(String, Color)> modelParts(Summary? s, ArgusTokens t) {
+List<(String, Color, ChipKind)> modelParts(Summary? s, ArgusTokens t) {
   if (s == null) return const [];
-  final parts = <(String, Color)>[
+  final parts = <(String, Color, ChipKind)>[
     if ((s.modelName ?? '').isNotEmpty)
-      (s.modelName!, modelColor(s.modelColor, t)),
-    if ((s.effort ?? '').isNotEmpty) (s.effort!, t.textDim),
+      (s.modelName!, modelColor(s.modelColor, t), ChipKind.model),
+    if ((s.effort ?? '').isNotEmpty) (s.effort!, t.textDim, ChipKind.effort),
   ];
   if (s.hasContext) {
     // The percentage is on each turn's footer in the transcript, so the chip
@@ -89,12 +101,13 @@ List<(String, Color)> modelParts(Summary? s, ArgusTokens t) {
     parts.add((
       s.tokens > 0 ? fmtTokens(s.tokens) : fmtPct(s.contextPct),
       contextColor(s.contextPct, t),
+      ChipKind.usage,
     ));
   } else if (s.tokens > 0) {
-    parts.add((fmtTokens(s.tokens), t.textDim));
+    parts.add((fmtTokens(s.tokens), t.textDim, ChipKind.usage));
   }
   if (s.hasCost) {
-    parts.add(('\$${s.costUsd.toStringAsFixed(2)}', t.textDim));
+    parts.add(('\$${s.costUsd.toStringAsFixed(2)}', t.textDim, ChipKind.cost));
   }
   return parts;
 }
@@ -270,16 +283,17 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     }
   }
 
-  // Claude Code switches model with "/model <name>": the chip starts that
-  // command for the user to finish and send. An unsent draft is left alone.
-  bool get _canSwitchModel =>
+  // Claude Code runs "/model <name>", "/effort <level>", and "/usage": a pill
+  // starts the command for the user to finish and send. An unsent draft is
+  // left alone.
+  bool get _canStartCommand =>
       widget.session.agent == 'claude' && widget.session.canPrompt;
 
-  void _startModelCommand() {
+  void _startCommand(String command) {
     if (_text.text.isEmpty) {
-      _text.value = const TextEditingValue(
-        text: '/model ',
-        selection: TextSelection.collapsed(offset: 7),
+      _text.value = TextEditingValue(
+        text: command,
+        selection: TextSelection.collapsed(offset: command.length),
       );
       _onChanged(_text.text);
     }
@@ -651,12 +665,12 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
 
   // The model chip's last fit: typing and the elapsed tick rebuild the
   // composer, and the chip need not be measured again.
-  ({List<(String, Color)> parts, double width, TextScaler scaler, int n})?
+  ({List<(String, Color, ChipKind)> parts, double width, TextScaler scaler, int n})?
       _chipFit;
 
   /// How many of [parts] fit in [maxWidth].
-  int _chipFitCount(
-      BuildContext context, List<(String, Color)> parts, double maxWidth) {
+  int _chipFitCount(BuildContext context,
+      List<(String, Color, ChipKind)> parts, double maxWidth) {
     final scaler = MediaQuery.textScalerOf(context);
     final fit = _chipFit;
     if (fit != null &&
@@ -685,20 +699,20 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
 
   /// Model, effort, usage, and cost, each in a pill of its own; as the TUI's
   /// bottom rule does, it drops cost, usage, effort, then the model, to fit
-  /// without truncating. Only the model pill is a button.
+  /// without truncating. The model, effort, and
+  /// cost pills start a command; the usage pill does not.
   Widget _modelChip(Session s) {
     final t = context.tokens;
     final parts = modelParts(s.summary, t);
-    final hasModel = (s.summary?.modelName ?? '').isNotEmpty;
     // Measured and drawn with the same style, so a part drops only when it
     // does not fit.
     final style = _chipStyle;
     final radius = BorderRadius.circular(t.radius);
     Widget pill(int i) {
-      final (text, color) = parts[i];
-      final isModel = i == 0 && hasModel;
+      final (text, color, kind) = parts[i];
+      final command = _chipCommands[kind];
       final box = Container(
-        key: isModel ? const Key('model-pill') : null,
+        key: Key('${kind.name}-pill'),
         padding: const EdgeInsets.symmetric(
           horizontal: _chipPad,
           vertical: _chipPadV,
@@ -714,13 +728,13 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
           style: style.copyWith(color: color),
         ),
       );
-      if (!isModel || !_canSwitchModel) return box;
+      if (command == null || !_canStartCommand) return box;
       return Tooltip(
-        message: 'Switch model',
+        message: command.trim(),
         triggerMode: TooltipTriggerMode.longPress,
         child: InkWell(
           borderRadius: radius,
-          onTap: _startModelCommand,
+          onTap: () => _startCommand(command),
           child: box,
         ),
       );

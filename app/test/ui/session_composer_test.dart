@@ -433,7 +433,8 @@ void main() {
     expect(find.text('Opus 5.5 · high'), findsNothing);
   });
 
-  testWidgets('only the model pill is a button', (t) async {
+  testWidgets('the model, effort, and cost pills are buttons, usage is not',
+      (t) async {
     await _pump(
         t,
         _s(summary: {
@@ -446,17 +447,37 @@ void main() {
           'cost_usd': 1.234,
         }),
         _Recording());
-    final buttons = find.descendant(
-        of: find.byKey(const Key('model-chip')), matching: find.byType(InkWell));
-    expect(buttons, findsOneWidget);
-    expect(
-        find.descendant(
-            of: buttons, matching: find.byKey(const Key('model-pill'))),
-        findsOneWidget);
-    // Tapping another pill does nothing.
-    await t.tap(find.text('high'));
-    await t.pump();
-    expect(_field(t), isEmpty);
+    bool isButton(String kind) => find
+        .ancestor(
+            of: find.byKey(Key('$kind-pill')), matching: find.byType(InkWell))
+        .evaluate()
+        .isNotEmpty;
+    expect([for (final k in ['model', 'effort', 'usage', 'cost']) isButton(k)],
+        [true, true, false, true]);
+    // Each button starts its command, and the usage pill starts nothing.
+    for (final (kind, command) in [
+      ('model', '/model '),
+      ('effort', '/effort '),
+      ('cost', '/usage'),
+      ('usage', ''),
+    ]) {
+      await t.pumpWidget(const SizedBox());
+      await _pump(
+          t,
+          _s(summary: {
+            'model_name': 'Opus 5.5',
+            'effort': 'high',
+            'has_context': true,
+            'context_pct': 42,
+            'tokens': 84000,
+            'has_cost': true,
+            'cost_usd': 1.234,
+          }),
+          _Recording());
+      await t.tap(find.byKey(Key('$kind-pill')));
+      await t.pump();
+      expect(_field(t), command, reason: kind);
+    }
   });
 
   Map<String, dynamic> question(String text) => {
