@@ -191,7 +191,7 @@ void main() {
             tokens: 84000,
             hasCost: true,
             costUsd: 1.234)),
-        'Opus 5.5 · high · 84.0k (43%) · \$1.23');
+        'Opus 5.5 · high · 84.0k · \$1.23');
     expect(line(const Summary(tokens: 1200000, hasCost: true, costUsd: 0.5)),
         '1.2M · \$0.50');
     expect(line(const Summary(hasContext: true, contextPct: 42)), '42%');
@@ -637,8 +637,8 @@ void main() {
       'cost_usd': 1.234,
     });
     const steps = [
-      'Opus 5.5 · high · 84.0k (42%) · \$1.23',
-      'Opus 5.5 · high · 84.0k (42%)',
+      'Opus 5.5 · high · 84.0k · \$1.23',
+      'Opus 5.5 · high · 84.0k',
       'Opus 5.5 · high',
       'Opus 5.5',
       null,

@@ -84,9 +84,10 @@ List<(String, Color)> modelParts(Summary? s, ArgusTokens t) {
     if ((s.effort ?? '').isNotEmpty) (s.effort!, t.textDim),
   ];
   if (s.hasContext) {
-    final pct = fmtPct(s.contextPct);
+    // The percentage is on each turn's footer in the transcript, so the chip
+    // shows the token count and keeps the percentage's color.
     parts.add((
-      s.tokens > 0 ? '${fmtTokens(s.tokens)} ($pct)' : pct,
+      s.tokens > 0 ? fmtTokens(s.tokens) : fmtPct(s.contextPct),
       contextColor(s.contextPct, t),
     ));
   } else if (s.tokens > 0) {
