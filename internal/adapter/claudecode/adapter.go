@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
-	"time"
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/adapter/claudecode/parser"
@@ -115,8 +114,7 @@ func (a *ccAdapter) ShouldBlock(ev adapter.HookEvent) bool {
 	if EventName(ev) != modelSwitchEvent {
 		return false
 	}
-	p := decodeHook(ev)
-	return p.PromptCacheWarm && a.switches.take(p.SessionID, time.Now())
+	return a.parksSwitch(decodeHook(ev))
 }
 
 func (ccAdapter) PermissionPayload(ev adapter.HookEvent) (string, json.RawMessage) {
