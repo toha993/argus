@@ -3,6 +3,7 @@ package claudecode
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,7 @@ func (s *switchExpect) expect(agentSessionID string, now time.Time) {
 		s.at = map[string]time.Time{}
 	}
 	s.at[agentSessionID] = now
+	slog.Info("expecting a model switch", "agent_session", agentSessionID)
 }
 
 // take reports whether agentSessionID has a fresh expectation, and spends it.
@@ -63,6 +65,22 @@ func (s *switchExpect) take(agentSessionID string, now time.Time) bool {
 	at, ok := s.at[agentSessionID]
 	delete(s.at, agentSessionID)
 	return ok && now.Sub(at) <= switchWindow
+}
+
+// parksSwitch reports whether a PreModelSwitch is parked for an answer in argus,
+// and logs why it is or is not: a switch that never reaches the app is hard to
+// tell from one that was never asked for.
+func (a *ccAdapter) parksSwitch(p hookPayload) bool {
+	if !p.PromptCacheWarm {
+		slog.Info("model switch not parked", "agent_session", p.SessionID, "reason", "prompt cache cold")
+		return false
+	}
+	if !a.switches.take(p.SessionID, time.Now()) {
+		slog.Info("model switch not parked", "agent_session", p.SessionID, "reason", "argus did not ask for it")
+		return false
+	}
+	slog.Info("model switch parked", "agent_session", p.SessionID, "to", p.ToModel)
+	return true
 }
 
 // switchInteraction is the "Switch model?" question for a PreModelSwitch,
