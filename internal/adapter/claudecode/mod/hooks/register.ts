@@ -11,6 +11,9 @@ const ASK_PAUSE_STEP_MS = 1000
 // How long a subagent's permission request waits out an argusd outage: Claude
 // shows no dialog for it while the mod waits (anthropics/claude-code#82150).
 const SUBAGENT_GRACE_MS = 90000
+// How long a model switch waits for the person's answer in argus before Claude's
+// own dialog takes over. Claude opens that dialog only once the hook returns.
+const SWITCH_WAIT_MS = 120000
 // How long a command from argus may take to fail before it is acked as accepted.
 const ACK_WINDOW_MS = 1000
 // How long a fill's saved draft waits for argus's Enter to submit the text.
@@ -54,6 +57,10 @@ type Ask = {
 }
 
 type Call = { tool: string; input: Record<string, unknown>; agentId?: string }
+
+// A PreModelSwitch hook's answer: allow skips Claude's "Switch model?" dialog, deny
+// cancels the switch, ask leaves it to the dialog.
+type SwitchDecision = { permissionDecision: 'allow' | 'deny' | 'ask'; permissionDecisionReason?: string }
 
 type Decision =
   | { behavior: 'allow'; updatedInput?: Record<string, unknown>; updatedPermissions?: never[] }
@@ -248,6 +255,40 @@ export const register: Register = (on, options) => {
     }
   }).catch(($, e, next) => next(e))
 
+  // Claude asks "Switch model?" in its terminal while the prompt cache is warm,
+  // and opens that dialog only once this hook returns, so the hook waits for
+  // argus only when argusd says the switch is argus's own: a switch typed in the
+  // terminal gets no answer from argus, and no wait.
+  on('classic.PreModelSwitch', async ($, e, next) => {
+    if ((e as Record<string, unknown>).prompt_cache_warm !== true || socketPath === '') return next(e)
+    const ask: Ask = { settled: false, toolName: 'PreModelSwitch', toolInput: {} }
+    asks.add(ask)
+    try {
+      // The engine ending this hook takes the question down in argus.
+      next.signal.addEventListener('abort', () => { if (!ask.settled) void settle($, ask) })
+      // One try, so an argusd that is down never holds Claude's dialog back.
+      const registered = await Promise.race([
+        sendEvent($, 'PreModelSwitch', e).catch(() => undefined),
+        $.clock.sleep(EVENT_TIMEOUT_MS).then(() => undefined),
+      ])
+      if (!registered?.requestId) return next(e)
+      ask.requestId = registered.requestId
+      ask.instanceId = registered.instanceId
+      const answer = await Promise.race([
+        waitSwitch($, ask),
+        $.clock.sleep(SWITCH_WAIT_MS).then(() => 'timeout' as const),
+      ])
+      if (answer === 'timeout') {
+        // No answer in argus: take its question down and let Claude ask.
+        await settle($, ask)
+        return { permissionDecision: 'ask' as const }
+      }
+      return answer ?? next(e)
+    } finally {
+      asks.delete(ask)
+    }
+  }).catch(($, e, next) => next(e))
+
   // The tool call's next(e) covers Claude's permission step: when it returns,
   // Claude has decided any request argus still holds for this call.
   on('tool.call', async ($, e, next) => {
@@ -359,6 +400,24 @@ async function askArgus($: EngineInterface, e: object, ask: Ask): Promise<Decisi
   } catch {
     return undefined
   }
+}
+
+// Waits for the answer to a model switch argusd parked, in requests short enough
+// for $.http.fetch's 30 s limit. Undefined when argus gives none: the request
+// ended, or argusd restarted and lost it.
+async function waitSwitch($: EngineInterface, ask: Ask): Promise<SwitchDecision | undefined> {
+  try {
+    while (!ask.settled) {
+      const out = await retrying($, ask, () => post($, '/claude/decision', { requestId: ask.requestId }))
+      if (out === undefined) return undefined
+      const r = JSON.parse(out) as DecisionResult
+      if (r.instanceId && r.instanceId !== ask.instanceId) return undefined
+      if (r.done) return parseSwitchDecision(r.output ?? '')
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
 }
 
 // Sends the PermissionRequest event and keeps the request id argusd gives it;
@@ -755,6 +814,18 @@ async function takeDraft($: EngineInterface, text: string): Promise<string | und
     return f.draft
   } catch {
     return undefined
+  }
+}
+
+export function parseSwitchDecision(output: string): SwitchDecision | undefined {
+  if (output === '') return undefined
+  const d = (JSON.parse(output) as { hookSpecificOutput?: Record<string, unknown> }).hookSpecificOutput
+  const decision = d?.permissionDecision
+  if (decision !== 'allow' && decision !== 'deny' && decision !== 'ask') return undefined
+  const reason = d?.permissionDecisionReason
+  return {
+    permissionDecision: decision,
+    ...(typeof reason === 'string' && reason !== '' ? { permissionDecisionReason: reason } : {}),
   }
 }
 
