@@ -77,14 +77,29 @@ String? composerStatus(Session s, DateTime now) {
 /// What a pill of the model chip shows.
 enum ChipKind { model, effort, usage, cost }
 
-/// The prompt a tap on a pill starts, for the pills that start one. The usage
-/// pill has none: Claude Code's `/context` opens a panel in its terminal,
-/// which the app cannot show.
-const _chipCommands = {
-  ChipKind.model: '/model ',
-  ChipKind.effort: '/effort ',
-  ChipKind.cost: '/usage',
-};
+/// The models `/model` takes in Claude Code, as the `/` menu lists commands:
+/// the name follows the command. The ids mirror the Claude adapter's
+/// ListModels, which the spawn flow offers.
+const claudeModelOptions = <PromptCompletion>[
+  PromptCompletion(name: 'opus', description: 'Opus'),
+  PromptCompletion(name: 'opus[1m]', description: 'Opus (1M)'),
+  PromptCompletion(name: 'sonnet', description: 'Sonnet'),
+  PromptCompletion(name: 'sonnet[1m]', description: 'Sonnet (1M)'),
+  PromptCompletion(name: 'haiku', description: 'Haiku'),
+  PromptCompletion(name: 'haiku[1m]', description: 'Haiku (1M)'),
+  PromptCompletion(name: 'fable', description: 'Fable'),
+  PromptCompletion(name: 'fable[1m]', description: 'Fable (1M)'),
+];
+
+/// The levels `/effort` takes in Claude Code.
+const claudeEffortOptions = <PromptCompletion>[
+  PromptCompletion(name: 'auto', description: ''),
+  PromptCompletion(name: 'low', description: ''),
+  PromptCompletion(name: 'medium', description: ''),
+  PromptCompletion(name: 'high', description: ''),
+  PromptCompletion(name: 'xhigh', description: 'extra high'),
+  PromptCompletion(name: 'max', description: 'this session only'),
+];
 
 /// The model chip's parts: model, effort, usage, cost, each left out when
 /// unknown.
@@ -177,6 +192,9 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
   _Menu? _menu;
   int _completeSeq = 0;
   bool _collapsed = false;
+
+  /// The picker over the transcript, opened from the model or effort pill.
+  ChipKind? _picker;
 
   /// The panel's height cap set by dragging the status line; null until then.
   double? _panelHeight;
@@ -289,6 +307,23 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
   bool get _canStartCommand =>
       widget.session.agent == 'claude' && widget.session.canPrompt;
 
+  /// Sends [command] now, for a choice in a picker. The draft in the box is
+  /// left alone.
+  Future<void> _runCommand(String command) async {
+    setState(() => _picker = null);
+    if (_vm.running) return;
+    await _vm.sendInput.execute((sessionId: _sid, text: command));
+    if (!mounted) return;
+    switch (_vm.sendInput.result) {
+      case Error(:final error):
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed: $error')));
+      case _:
+        break;
+    }
+  }
+
   void _startCommand(String command) {
     if (_text.text.isEmpty) {
       _text.value = TextEditingValue(
@@ -302,7 +337,7 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
 
   void _onChanged(String v) {
     ref.read(promptDraftsProvider.notifier).set(_sid, v);
-    setState(() {});
+    setState(() => _picker = null);
   }
 
   String? get _before {
@@ -450,8 +485,13 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     final alert = showPanel && _collapsed;
     final blocked = showPanel && !_collapsed;
     final label = composerStatus(s, DateTime.now());
+    // A pending prompt's panel needs the room, so the usage waits.
+    // With usage to show, the status sits at the right of that strip instead
+    // of in a strip of its own.
+    final usage = showPanel ? null : _usageStrip(s, status: label);
+    final merged = usage != null && label != null;
     Widget? strip;
-    if (label != null) {
+    if (label != null && !merged) {
       strip = _strip(
         label,
         bg: alert
@@ -556,12 +596,64 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [?strip, body],
+                children: [?usage, ?strip, body],
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  /// The context, tokens, and cost at the top of the box, in the status
+  /// strip's style, with the [status] ("Working… 4s") at the right. A tap
+  /// starts `/usage`, as the cost pill did. Null while none is known.
+  Widget? _usageStrip(Session s, {String? status}) {
+    final sum = s.summary;
+    if (sum == null) return null;
+    final t = context.tokens;
+    final parts = <(String, Color)>[
+      if (sum.hasContext)
+        (fmtContextPct(sum.contextPct), contextColor(sum.contextPct, t)),
+      if (sum.tokens > 0) ('${fmtTokens(sum.tokens)} tok', t.textDim),
+      if (sum.hasCost) ('\$${sum.costUsd.toStringAsFixed(2)}', t.textDim),
+    ];
+    if (parts.isEmpty) return null;
+    final bar = Container(
+      key: const Key('usage-strip'),
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                style: mono.copyWith(color: t.textDim, fontSize: 11),
+                children: [metaSpan(parts, t, sep: ' · ')],
+              ),
+              key: const Key('usage-line'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (status != null) ...[
+            const SizedBox(width: 12),
+            Text(
+              status,
+              key: const Key('composer-status'),
+              maxLines: 1,
+              softWrap: false,
+              style: mono.copyWith(color: t.textDim, fontSize: 11),
+            ),
+          ],
+        ],
+      ),
+    );
+    return Material(
+      color: t.surfaceRaised,
+      child: _canStartCommand
+          ? InkWell(onTap: () => _startCommand('/usage'), child: bar)
+          : bar,
     );
   }
 
@@ -619,6 +711,10 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     maxLines: 6,
     textCapitalization: TextCapitalization.sentences,
     onChanged: _onChanged,
+    // Back to typing: a picker over the transcript closes.
+    onTap: () {
+      if (_picker != null) setState(() => _picker = null);
+    },
     decoration: const InputDecoration(
       hintText: 'Reply',
       border: InputBorder.none,
@@ -697,20 +793,22 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     return n;
   }
 
-  /// Model, effort, usage, and cost, each in a pill of its own; as the TUI's
-  /// bottom rule does, it drops cost, usage, effort, then the model, to fit
-  /// without truncating. The model, effort, and
-  /// cost pills start a command; the usage pill does not.
+  /// The model and effort, each in a pill of its own that starts a command;
+  /// as the TUI's bottom rule does, it drops effort, then the model, to fit
+  /// without truncating.
   Widget _modelChip(Session s) {
     final t = context.tokens;
-    final parts = modelParts(s.summary, t);
+    // Usage and cost are the strip at the top of the box, not pills.
+    final parts = [
+      for (final p in modelParts(s.summary, t))
+        if (p.$3 == ChipKind.model || p.$3 == ChipKind.effort) p,
+    ];
     // Measured and drawn with the same style, so a part drops only when it
     // does not fit.
     final style = _chipStyle;
     final radius = BorderRadius.circular(t.radius);
     Widget pill(int i) {
       final (text, color, kind) = parts[i];
-      final command = _chipCommands[kind];
       final box = Container(
         key: Key('${kind.name}-pill'),
         padding: const EdgeInsets.symmetric(
@@ -728,13 +826,13 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
           style: style.copyWith(color: color),
         ),
       );
-      if (command == null || !_canStartCommand) return box;
+      if (!_canStartCommand) return box;
       return Tooltip(
-        message: command.trim(),
+        message: kind == ChipKind.model ? 'Choose a model' : 'Choose an effort',
         triggerMode: TooltipTriggerMode.longPress,
         child: InkWell(
           borderRadius: radius,
-          onTap: () => _startCommand(command),
+          onTap: () => setState(() => _picker = _picker == kind ? null : kind),
           child: box,
         ),
       );
@@ -780,6 +878,7 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
 
   // Over the transcript, above the composer box, so nothing resizes.
   Widget _menuOverlay(BuildContext context, OverlayChildLayoutInfo info) {
+    if (_picker != null) return _pickerOverlay(info);
     final items = _matches;
     if (items.isEmpty) return const SizedBox.shrink();
     final top = MatrixUtils.transformPoint(
@@ -801,6 +900,68 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
               selected: _menu!.selected,
               maxHeight: room,
               onSelect: _select,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The model or effort picker: a tap outside it closes it.
+  Widget _pickerOverlay(OverlayChildLayoutInfo info) {
+    final kind = _picker!;
+    final s = widget.session;
+    // A pending prompt, or a session that can no longer take a command,
+    // takes the picker away.
+    if (s.interactionPending || !_canStartCommand) {
+      return const SizedBox.shrink();
+    }
+    final top = MatrixUtils.transformPoint(
+      info.childPaintTransform,
+      Offset.zero,
+    );
+    final room = top.dy - 4 - _menuMargin;
+    if (room <= 0) return const SizedBox.shrink();
+    final model = kind == ChipKind.model;
+    final name = (s.summary?.modelName ?? '').toLowerCase();
+    final effort = (s.summary?.effort ?? '').toLowerCase();
+    // The summary names the model ("Opus 5.5"), not its alias; the family
+    // marks the current one. A 1M variant is never marked, as the summary
+    // does not say which window is in use.
+    final options = model ? claudeModelOptions : claudeEffortOptions;
+    final current = options.indexWhere(
+      (o) => model
+          ? !o.name.contains('[') && name.startsWith(o.name)
+          : o.name == effort,
+    );
+    final command = model ? '/model ' : '/effort ';
+    return Stack(
+      children: [
+        // Over the transcript only: the box under it stays live, so a tap on
+        // the other pill opens that picker in one go.
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          height: top.dy,
+          child: GestureDetector(
+            key: const Key('picker-barrier'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() => _picker = null),
+          ),
+        ),
+        Positioned(
+          left: top.dx,
+          bottom: info.overlaySize.height - top.dy + 4,
+          width: info.childSize.width,
+          // The `/` menu's own list, the current choice highlighted.
+          child: KeyedSubtree(
+            key: const Key('picker-popover'),
+            child: PromptMenu(
+              items: [for (final o in options) (item: o, hits: const <int>[])],
+              selected: current,
+              maxHeight: room,
+              onSelect: (o) => _runCommand('$command${o.name}'),
             ),
           ),
         ),
