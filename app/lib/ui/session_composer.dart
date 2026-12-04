@@ -311,16 +311,12 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
   /// left alone.
   Future<void> _runCommand(String command) async {
     setState(() => _picker = null);
-    if (_vm.running) return;
-    await _vm.sendInput.execute((sessionId: _sid, text: command));
-    if (!mounted) return;
-    switch (_vm.sendInput.result) {
-      case Error(:final error):
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Failed: $error')));
-      case _:
-        break;
+    // Straight to the repository: the question the switch raises can rebuild
+    // this composer, disposing its view model while the send is in flight.
+    final messenger = ScaffoldMessenger.of(context);
+    final r = await ref.read(sessionRepositoryProvider).sendInput(_sid, command);
+    if (r case Error(:final error)) {
+      messenger.showSnackBar(SnackBar(content: Text('Failed: $error')));
     }
   }
 
