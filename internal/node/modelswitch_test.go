@@ -174,3 +174,11 @@ func TestModelSwitchInAPaneAnsweredInArgus(t *testing.T) {
 		t.Errorf("%d requests still held after the answer", n)
 	}
 }
+
+// A switch typed in the terminal of a pane session shows in argus too.
+func TestModelSwitchTypedInAPaneShowsInArgus(t *testing.T) {
+	_, srv := modTestNode(t)
+	if out := preModelSwitchInPane(t, srv); out.RequestID == "" || !out.Keys {
+		t.Fatalf("event = %+v, want a request answered by keys", out)
+	}
+}

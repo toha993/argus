@@ -207,6 +207,17 @@ export const register: Register = (on, options) => {
   })
     .catch(($, e, next) => next(e))
 
+  // A /model, typed or sent from argus, ends once its "Switch model?" dialog is
+  // answered, here or in argus: take argus's question down.
+  on('command.run', { command: 'model' }, async ($, e, next) => {
+    try {
+      return await next(e)
+    } finally {
+      await endSwitches($)
+    }
+  })
+    .catch(($, e, next) => next(e))
+
   // classic.PreToolUse carries the tool call, not the classic stdin shape: rebuild it.
   on('classic.PreToolUse', async ($, e, next) => {
     const { tool, tool_use_id, ...toolInput } = e as Record<string, unknown>
@@ -746,7 +757,8 @@ async function execute($: EngineInterface, c: Command): Promise<string> {
       try {
         await $.command.run({ command: slash[1], args: slash[2] })
       } finally {
-        // Its dialog was answered, here or in argus: take argus's question down.
+        // This mod's own run skips its command.run hook: take argus's question
+        // down here once the dialog is answered.
         if (slash[1] === 'model') await endSwitches($)
       }
       if (slash[1] === 'rename') void reportRename($, slash[2])

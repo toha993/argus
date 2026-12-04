@@ -216,3 +216,17 @@ func TestModelSwitchDialogKeys(t *testing.T) {
 		t.Errorf("garbage -> %v, want no keys", got)
 	}
 }
+
+func TestShouldBlockEveryWarmSwitchInAPane(t *testing.T) {
+	a := New().(*ccAdapter)
+	ev := switchEvent("s1", true)
+	ev.TmuxPane = "%3"
+	if !a.ShouldBlock(ev) {
+		t.Error("a switch typed in a pane's terminal was not asked in argus too")
+	}
+	cold := switchEvent("s1", false)
+	cold.TmuxPane = "%3"
+	if a.ShouldBlock(cold) {
+		t.Error("a switch with a cold cache was parked: Claude shows no dialog for it")
+	}
+}

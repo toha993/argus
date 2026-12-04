@@ -1611,3 +1611,13 @@ test("argus's question comes down when a /model from argus ends without switchin
   await clock.settle()
   expect(sent.some(s => s.path === '/claude/cancel' && s.body.requestId === 'r1')).toBe(true)
 })
+
+test("argus's question comes down when a /model typed in the terminal ends", OPTIONS, async ($, on) => {
+  world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  on('command.run', () => ({ text: '' }) as never) // the dialog's "No": no switch
+  const sent = argusd(on, s => (s.path === '/claude/event' ? { requestId: 'r1', keys: true } : {}))
+  await $.classic.PreModelSwitch(SWITCH as never)
+  await $.command.run({ command: 'model', args: 'sonnet' })
+  expect(sent.some(s => s.path === '/claude/cancel' && s.body.requestId === 'r1')).toBe(true)
+})
