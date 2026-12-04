@@ -230,3 +230,17 @@ func TestShouldBlockEveryWarmSwitchInAPane(t *testing.T) {
 		t.Error("a switch with a cold cache was parked: Claude shows no dialog for it")
 	}
 }
+
+func TestModelSwitchDialogShown(t *testing.T) {
+	a := New().(*ccAdapter)
+	dialog := " Switch model?\n Your next response will be slower and use more tokens\n\n ❯ 1. Yes, switch to Opus 5.5\n   2. No, go back\n\n Enter to confirm · Esc to cancel"
+	if !a.DialogShown(dialog) {
+		t.Error("the dialog on screen was not seen")
+	}
+	if a.DialogShown("❯ I typed: Switch model? in the prompt") {
+		t.Error("the words in the transcript counted as the dialog")
+	}
+	if a.DialogShown("") {
+		t.Error("an empty pane counted as the dialog")
+	}
+}

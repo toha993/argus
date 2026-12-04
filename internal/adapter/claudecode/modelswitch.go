@@ -159,6 +159,13 @@ func (ccAdapter) DialogKeys(output string) []string {
 	return nil
 }
 
+// DialogShown reports whether a captured pane shows Claude's "Switch model?"
+// dialog: its title and its own key hint, so a transcript that only mentions
+// the words does not count.
+func (ccAdapter) DialogShown(screen string) bool {
+	return strings.Contains(screen, "Switch model?") && strings.Contains(screen, "Esc to cancel")
+}
+
 // formatModelSwitch writes the PreModelSwitch hook's decision. Anything but an
 // explicit allow or deny leaves the choice to Claude Code ("ask").
 func formatModelSwitch(p api.RespondParams) string {
