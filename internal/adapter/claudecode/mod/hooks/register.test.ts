@@ -1570,3 +1570,44 @@ test('parseSwitchDecision reads allow, deny and ask, and nothing else', () => {
   expect(parseSwitchDecision('')).toBeUndefined()
   expect(parseSwitchDecision('{}')).toBeUndefined()
 })
+
+test("a pane session's model switch goes on to Claude's own dialog at once", OPTIONS, async ($, on) => {
+  world(on)
+  on('classic.PreModelSwitch', () => ({ permissionDecision: 'ask' }))
+  const sent = argusd(on, s => (s.path === '/claude/event' ? { requestId: 'r1', keys: true } : {}))
+  const res = await $.classic.PreModelSwitch(SWITCH as never)
+  expect(res.permissionDecision).toBe('ask') // what ran beneath: Claude's dialog
+  expect(sent.map(s => s.path)).toEqual(['/claude/event']) // no wait on argus
+})
+
+test("argus's question comes down once the switch it asked about runs", OPTIONS, async ($, on) => {
+  world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  on('classic.PostModelSwitch', () => ({}))
+  const sent = argusd(on, s => (s.path === '/claude/event' ? { requestId: 'r1', keys: true } : {}))
+  await $.classic.PreModelSwitch(SWITCH as never)
+  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5' } as never)
+  expect(sent.some(s => s.path === '/claude/cancel' && s.body.requestId === 'r1')).toBe(true)
+})
+
+test("argus's question comes down when a /model from argus ends without switching", OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  // The poll hands over the /model only once the switch it raised is registered.
+  let release = false
+  const queue = [{ commands: [{ id: '1', kind: 'prompt', text: '/model opus' }] }]
+  const sent = argusd(on, s => {
+    if (s.path === '/claude/poll') return release ? queue.shift() ?? new Error('hold') : new Error('hold')
+    if (s.path === '/claude/event') return { requestId: 'r1', keys: true }
+    return {}
+  })
+  on('classic.PreModelSwitch', () => ({}))
+  // The dialog's "No": the command ends with no switch made, so no PostModelSwitch.
+  on('command.run', () => ({ text: '' }) as never)
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  await $.classic.PreModelSwitch(SWITCH as never)
+  expect(sent.some(s => s.path === '/claude/cancel')).toBe(false)
+  release = true
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect(sent.some(s => s.path === '/claude/cancel' && s.body.requestId === 'r1')).toBe(true)
+})

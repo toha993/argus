@@ -184,3 +184,35 @@ func TestModelSwitchPayloadAndDecision(t *testing.T) {
 		t.Errorf("permission request output changed: %s", perm)
 	}
 }
+
+func TestModelSwitchIsAnsweredByKeysOnlyInAPane(t *testing.T) {
+	a := New().(*ccAdapter)
+	ev := switchEvent("s1", true)
+	if a.AnswersByKeys(ev) {
+		t.Error("a switch with no pane was set to be answered by keys")
+	}
+	ev.TmuxPane = "%3"
+	if !a.AnswersByKeys(ev) {
+		t.Error("a switch in a pane was not set to be answered by keys")
+	}
+	if a.AnswersByKeys(adapter.HookEvent{Event: "PermissionRequest", TmuxPane: "%3"}) {
+		t.Error("a permission request was set to be answered by keys")
+	}
+}
+
+func TestModelSwitchDialogKeys(t *testing.T) {
+	a := New().(*ccAdapter)
+	keys := func(p api.RespondParams) []string { return a.DialogKeys(a.FormatDecision(modelSwitchTool, nil, p)) }
+	if got := keys(api.RespondParams{OptionValue: "allow"}); len(got) != 1 || got[0] != "Enter" {
+		t.Errorf("allow -> %v, want Enter (the dialog's first option, Yes)", got)
+	}
+	if got := keys(api.RespondParams{OptionValue: "deny"}); len(got) != 1 || got[0] != "Escape" {
+		t.Errorf("deny -> %v, want Escape (cancel the switch)", got)
+	}
+	if got := keys(api.RespondParams{}); got != nil {
+		t.Errorf("ask -> %v, want no keys", got)
+	}
+	if got := a.DialogKeys("not json"); got != nil {
+		t.Errorf("garbage -> %v, want no keys", got)
+	}
+}

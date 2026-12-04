@@ -100,3 +100,77 @@ func TestModelSwitchNotAskedInArgusIsLeftToClaude(t *testing.T) {
 		t.Errorf("interaction = %+v, want none", s.Interaction)
 	}
 }
+
+// preModelSwitchInPane is the PreModelSwitch event of session s1 in tmux pane %3.
+func preModelSwitchInPane(t *testing.T, srv *httptest.Server) modEventResult {
+	t.Helper()
+	var out modEventResult
+	modPost(t, context.Background(), srv.URL+"/claude/event", map[string]any{
+		"event":    "PreModelSwitch",
+		"tmuxPane": "%3",
+		"payload": map[string]any{
+			"session_id": "s1", "cwd": "/w", "hook_event_name": "PreModelSwitch",
+			"to_model": "claude-opus-5-5", "prompt_cache_warm": true, "context_tokens": 1000,
+		},
+	}, &out)
+	return out
+}
+
+// In a pane the question shows in argus while Claude draws its own dialog: the
+// hook is not held, and the mod takes the question down once the dialog is done.
+func TestModelSwitchInAPaneIsAskedInBothPlaces(t *testing.T) {
+	d, srv := modTestNode(t)
+	sendModel(t, d)
+	out := preModelSwitchInPane(t, srv)
+	if out.RequestID == "" || !out.Keys {
+		t.Fatalf("event = %+v, want a request answered by keys", out)
+	}
+	var sid string
+	waitFor(t, func() bool {
+		for _, s := range d.reg.Snapshot() {
+			if s.AgentSessionID == "s1" && s.Interaction != nil && s.Interaction.Title == "Switch model?" {
+				sid = s.ID
+				return true
+			}
+		}
+		return false
+	})
+	if s, _ := d.reg.Get(sid); !s.Controllable() {
+		t.Fatalf("session %+v has no pane", s)
+	}
+	// The dialog was answered in Claude: the mod takes argus's question down.
+	modPost(t, context.Background(), srv.URL+"/claude/cancel", map[string]any{"requestId": out.RequestID}, nil)
+	waitFor(t, func() bool { s, _ := d.reg.Get(sid); return s.Interaction == nil })
+}
+
+// An answer in argus clears the question at once; with no tmux here, typing it
+// into the pane fails and is only logged.
+func TestModelSwitchInAPaneAnsweredInArgus(t *testing.T) {
+	d, srv := modTestNode(t)
+	sendModel(t, d)
+	out := preModelSwitchInPane(t, srv)
+	if !out.Keys {
+		t.Fatalf("event = %+v, want keys", out)
+	}
+	var sid string
+	waitFor(t, func() bool {
+		for _, s := range d.reg.Snapshot() {
+			if s.AgentSessionID == "s1" && s.Interaction != nil {
+				sid = s.ID
+				return true
+			}
+		}
+		return false
+	})
+	params, _ := json.Marshal(map[string]any{"session_id": sid, "option_value": "allow"})
+	if _, err := d.handleSessionRespond(context.Background(), params); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { s, _ := d.reg.Get(sid); return s.Interaction == nil })
+	d.modPermsMu.Lock()
+	n := len(d.modPerms)
+	d.modPermsMu.Unlock()
+	if n != 0 {
+		t.Errorf("%d requests still held after the answer", n)
+	}
+}
