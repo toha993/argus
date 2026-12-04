@@ -116,7 +116,7 @@ func (a *ccAdapter) ShouldBlock(ev adapter.HookEvent) bool {
 	if EventName(ev) != modelSwitchEvent {
 		return false
 	}
-	return a.parksSwitch(decodeHook(ev))
+	return a.parksSwitch(decodeHook(ev), ev.TmuxPane != "")
 }
 
 func (ccAdapter) PermissionPayload(ev adapter.HookEvent) (string, json.RawMessage) {

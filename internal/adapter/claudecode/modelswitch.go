@@ -70,13 +70,20 @@ func (s *switchExpect) take(agentSessionID string, now time.Time) bool {
 
 // parksSwitch reports whether a PreModelSwitch is parked for an answer in argus,
 // and logs why it is or is not: a switch that never reaches the app is hard to
-// tell from one that was never asked for.
-func (a *ccAdapter) parksSwitch(p hookPayload) bool {
+// tell from one that was never asked for. In a pane every switch is asked in
+// argus too, since Claude's own dialog shows beside it (see AnswersByKeys);
+// with no pane the hook holds Claude back, so only a switch argus asked for is.
+func (a *ccAdapter) parksSwitch(p hookPayload, inPane bool) bool {
 	if !p.PromptCacheWarm {
 		slog.Info("model switch not parked", "agent_session", p.SessionID, "reason", "prompt cache cold")
 		return false
 	}
-	if !a.switches.take(p.SessionID, time.Now()) {
+	asked := a.switches.take(p.SessionID, time.Now())
+	if inPane {
+		slog.Info("model switch parked", "agent_session", p.SessionID, "to", p.ToModel, "asked_by_argus", asked, "in_pane", true)
+		return true
+	}
+	if !asked {
 		slog.Info("model switch not parked", "agent_session", p.SessionID, "reason", "argus did not ask for it")
 		return false
 	}
