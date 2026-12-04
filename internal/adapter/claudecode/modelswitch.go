@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/session"
 )
@@ -120,6 +121,35 @@ func compactCount(n int) string {
 		return fmt.Sprintf("%.1fk", float64(n)/1_000)
 	}
 	return fmt.Sprintf("%d", n)
+}
+
+// AnswersByKeys reports that a model switch in a terminal pane is answered in
+// Claude's own "Switch model?" dialog: the hook returns at once so the dialog
+// shows, and an answer given in argus is typed into the pane. A session with no
+// pane has no dialog to type into, so its hook waits for argus instead.
+func (ccAdapter) AnswersByKeys(ev adapter.HookEvent) bool {
+	return EventName(ev) == modelSwitchEvent && ev.TmuxPane != ""
+}
+
+// DialogKeys are the keys that answer Claude's "Switch model?" dialog the way
+// output decides: Enter takes its first option, "Yes, switch to ...", and
+// Escape cancels the switch. Anything else leaves the dialog to the person.
+func (ccAdapter) DialogKeys(output string) []string {
+	var out struct {
+		HookSpecificOutput struct {
+			PermissionDecision string `json:"permissionDecision"`
+		} `json:"hookSpecificOutput"`
+	}
+	if json.Unmarshal([]byte(output), &out) != nil {
+		return nil
+	}
+	switch out.HookSpecificOutput.PermissionDecision {
+	case "allow":
+		return []string{"Enter"}
+	case "deny":
+		return []string{"Escape"}
+	}
+	return nil
 }
 
 // formatModelSwitch writes the PreModelSwitch hook's decision. Anything but an

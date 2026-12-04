@@ -224,6 +224,15 @@ type SessionIDPresetter interface {
 	PresetsSessionID() bool
 }
 
+// DialogKeyer is an adapter whose agent asks some questions in its own terminal
+// dialog, which a hook cannot hold open. Such a request is parked in argus
+// without holding the hook, and an answer given in argus is typed into the
+// session's pane as the keys DialogKeys returns.
+type DialogKeyer interface {
+	AnswersByKeys(ev HookEvent) bool
+	DialogKeys(output string) []string
+}
+
 // ModelLister is an adapter that offers a model choice at spawn. The ids it
 // returns are what SpawnOptions.Model carries back.
 type ModelLister interface {
